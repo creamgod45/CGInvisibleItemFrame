@@ -42,12 +42,9 @@ jobs:
         run: |
           set -o pipefail
           mvn -B -ntp verify 2>&1 | tee "$RUNNER_TEMP/build.log"
-          {
-            echo '### 測試結果'
-            echo '```'
-            grep -E 'Tests run:.*Fail' "$RUNNER_TEMP/build.log" | tail -1 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          result=$(grep -E 'Tests run:.*Fail' "$RUNNER_TEMP/build.log" | tail -1 | sed -e 's/^\[[A-Z]*\] *//')
+          { echo '### 測試結果'; echo '```'; echo "$result"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=測試結果::${result}"
 
       - name: 版本號
         id: version
