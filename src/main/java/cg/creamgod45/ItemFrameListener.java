@@ -1,19 +1,10 @@
 package cg.creamgod45;
 
-import com.plotsquared.core.PlotAPI;
-import com.plotsquared.core.PlotSquared;
-import com.plotsquared.core.location.Location;
-import com.plotsquared.core.player.ConsolePlayer;
-import com.plotsquared.core.player.PlotPlayer;
-import com.plotsquared.core.plot.Plot;
-import com.plotsquared.core.plot.PlotArea;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.DoubleChest;
-import org.bukkit.block.data.type.Chest;
-import org.bukkit.entity.EntityType;
+import org.bukkit.block.BlockState;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
@@ -22,291 +13,168 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
-import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 
-import java.util.List;
-
+/**
+ * 隱形物品展示框的互動。
+ *
+ * <p>Folia：這兩個事件都在玩家／展示框所屬的區域執行緒上觸發。
+ * 展示框和它貼著的方塊一定在玩家觸及範圍內，正常情況下同屬一個區域；
+ * 仍先用 {@link Bukkit#isOwnedByCurrentRegion} 確認，不是本區域就交給原版，不跨區存取。</p>
+ */
 public class ItemFrameListener implements Listener {
 
-    @EventHandler(priority=EventPriority.HIGH)
+    static final String PERM_USE = "cginvisibleitemframe.use";
+    static final String PERM_ADMIN = "cginvisibleitemframe.admin";
+    static final String PERM_DEBUG_PLAYER = "cginvisibleitemframe.debugPlayer";
+    static final String PERM_DEBUG_CONSOLE = "cginvisibleitemframe.debugConsole";
+
+    private final AccessDecider.Settings settings;
+    private final PlotLookup plots;
+
+    public ItemFrameListener(AccessDecider.Settings settings, PlotLookup plots) {
+        this.settings = settings;
+        this.plots = plots;
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onClick(PlayerInteractEntityEvent event) {
-        Player player = event.getPlayer();
-        if(!ConfigReader.disable_worlds.isEmpty()){
-            List<String> disable_worlds = ConfigReader.disable_worlds;
-            for(String w : disable_worlds) if(player.getWorld().getName().equals(w)) return;
-        }
-        if (event.isCancelled()) return;
         if (event.getHand() != EquipmentSlot.HAND) return;
-        if (!(event.getRightClicked() instanceof ItemFrame)) return;
+        if (!(event.getRightClicked() instanceof ItemFrame frame)) return;
+        if (!Bukkit.isOwnedByCurrentRegion(frame)) return;
 
-        Boolean isInPlotWorld = false;
-        Boolean isOwner = false;
-        Boolean isInPlotRoad = false;
-
-        if(CGInvisibleItemFrame.plotsquared) {
-            if (!ConfigReader.PlotSquared_Worlds.isEmpty()) {
-                List<String> PlotWorlds = ConfigReader.PlotSquared_Worlds;
-
-                for (String pw : PlotWorlds) {
-                    if (!player.getWorld().getName().equals(pw)) continue;
-                    if (player.getWorld().getName().equals(pw)) {
-                        isInPlotWorld = plot_InPlotWorld(player, pw);
-                        isInPlotRoad = plot_InPlotRoad(player);
-                        if (!isInPlotRoad) {
-                            isOwner = plot_checkowner(player);
-                        }
-                    }
-                    // if in plotworld and in plotroad
-                    // and if have "cginvisibleitemframe.admin":
-                    //      you can change everything
-                    // else:
-                    //      you can't change everything
-                    if (isInPlotWorld && isInPlotRoad) {
-                        if(HasPermission(player,"cginvisibleitemframe.admin")){
-                            item_frame(event);
-                            return;
-                        }else{
-                            if (HasPermission(player, "cginvisibleitemframe.debugConsole")) {
-                                Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_inRoad.replace("*player_name*", player.getName()));
-                            }
-                            player.sendMessage(ConfigReader.debug_player_plot_inRoad);
-                            event.setCancelled(true);
-                            return;
-                        }
-                    }
-                    // if in plotworld and is plot (owner||trust)
-                    // and if have "cginvisibleitemframe.admin":
-                    //      you can change everything
-                    // else:
-                    //
-                    if(isInPlotWorld){
-                        if(HasPermission(player,"cginvisibleitemframe.admin")){
-                            item_frame(event);
-                            return;
-                        }else if(isOwner && HasPermission(player,"cginvisibleitemframe.use")){
-                            item_frame(event);
-                            return;
-                        }else{
-                            if (HasPermission(player, "cginvisibleitemframe.debugConsole")) {
-                                Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_inRoad.replace("*player_name*", player.getName()));
-                            }
-                            player.sendMessage(ConfigReader.debug_player_plot_inRoad);
-                            event.setCancelled(true);
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-
-        if(ConfigReader.fast_deny_player_use && !ConfigReader.fast_deny_player_use_worlds.isEmpty() && !HasPermission(player,"cginvisibleitemframe.admin")){
-            for(String w:ConfigReader.fast_deny_player_use_worlds){
-                if(!player.getWorld().getName().equals(w)){
-                    if (HasPermission(player, "cginvisibleitemframe.use") || HasPermission(player,"cginvisibleitemframe.admin")) {
-                        item_frame(event);
-                    } else {
-                        if (HasPermission(player, "cginvisibleitemframe.debugConsole")) {
-                            Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_permission.replace("*player_name*", player.getName()));
-                        }
-                        event.getPlayer().sendMessage(ConfigReader.no_permission);
-                    }
-                }else{
-                    if (HasPermission(player, "cginvisibleitemframe.debugConsole")) {
-                        Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_permission.replace("*player_name*", player.getName()));
-                    }
-                    event.getPlayer().sendMessage(ConfigReader.no_permission);
-                    event.setCancelled(true);
-                    continue;
-                }
-            }
-            return;
-        }else{
-            if (HasPermission(player, "cginvisibleitemframe.use") || HasPermission(player,"cginvisibleitemframe.admin")) {
-                item_frame(event);
-            } else {
-                if (HasPermission(player, "cginvisibleitemframe.debugConsole")) {
-                    Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_permission.replace("*player_name*", player.getName()));
-                }
-                event.getPlayer().sendMessage(ConfigReader.no_permission);
-                event.setCancelled(true);
-            }
-            return;
-        }
-    }
-
-    public Boolean HasPermission(Player player, String Permission){
-        if(Permission == null){ Permission = "" ;}
-        if(player.hasPermission(Permission) && Permission.equals("cginvisibleitemframe.admin")){
-            return true;
-        }
-        if(ConfigReader.debugConsole_msg_default_op &&
-           player.isOp() &&
-           Permission.equals("cginvisibleitemframe.debugConsole")) return true;
-        if(ConfigReader.debugPlayer_msg_default_op &&
-           player.isOp() &&
-           Permission.equals("cginvisibleitemframe.debugPlayer")) return true;
-        if(player.isOp()) return true; else return player.hasPermission(Permission);
-    }
-
-    public void item_frame (PlayerInteractEntityEvent event){
-        if (event.isCancelled()) return;
-        if (event.getHand() != EquipmentSlot.HAND) return;
-        if (!(event.getRightClicked() instanceof ItemFrame)) return;
         Player player = event.getPlayer();
+        AccessDecider.Actor actor = new AccessDecider.Actor(
+                player.getWorld().getName(),
+                hasPermission(player, PERM_ADMIN),
+                hasPermission(player, PERM_USE));
+        AccessDecider.Decision decision = AccessDecider.decide(settings, actor, () -> plotStatus(player));
 
-        ItemFrame entity = (ItemFrame)event.getRightClicked();
-        Block facing = entity.getLocation().getBlock().getRelative(entity.getAttachedFace());
-        if (facing.getType().isInteractable()) {
-            PlayerInteractEvent interactBlock = new PlayerInteractEvent(event.getPlayer(), Action.RIGHT_CLICK_BLOCK, event.getPlayer().getInventory().getItemInMainHand(), facing, entity.getAttachedFace());
-            CGInvisibleItemFrame.instance.getServer().getPluginManager().callEvent((Event)interactBlock);
-            if (interactBlock.useInteractedBlock() == Event.Result.DENY) {
-                entity.setRotation(entity.getRotation().rotateCounterClockwise());
-                return;
+        switch (decision) {
+            case IGNORE -> {
             }
-        }
-        if (event.getPlayer().isSneaking() && entity.getItem().getType() != Material.AIR ) {
-            entity.setRotation(entity.getRotation().rotateCounterClockwise());
-            entity.setVisible(!entity.isVisible());
-            return;
-        }
-        if (entity.isVisible()) {
-            return;
-        }
-        entity.setRotation(entity.getRotation().rotateCounterClockwise());
-        if (!(facing.getState() instanceof InventoryHolder)) {
-            return;
-        }
-        if (facing.getState() instanceof org.bukkit.block.Chest) {
-            if (ItemFrameListener.getRelativeChestFace(facing) != null && facing.getRelative(ItemFrameListener.getRelativeChestFace(facing)).getRelative(0, 1, 0).getType().isOccluding()) {
-                return;
-            }
-            if (facing.getRelative(0, 1, 0).getType().isOccluding()) {
-                return;
-            }
-        }
-        Inventory inv = ((InventoryHolder)facing.getState()).getInventory();
-        event.getPlayer().openInventory(inv);
-    }
-
-    public Boolean plot_InPlotRoad(Player player) {
-        PlotAPI api = new PlotAPI();
-        api.registerListener(this);
-        PlotPlayer plotplayer = api.wrapPlayer(player.getUniqueId());
-        Location plotLoc = plotplayer.getLocation();
-        if(plotLoc.isPlotRoad()) {
-            return true;
-        } else if(plotLoc.isPlotArea()){
-            return false;
-        }
-        return null;
-    }
-
-    public Boolean plot_checkowner(Player player) {
-        PlotAPI api = new PlotAPI();
-        api.registerListener(this);
-        PlotPlayer plotplayer = api.wrapPlayer(player.getUniqueId());
-        Location plotLoc = plotplayer.getLocation();
-        PlotArea plotArea = PlotSquared.get().getPlotAreaManager().getPlotArea(plotLoc);
-        Plot plot = plotArea.getPlotAbs(plotLoc);
-        Boolean isOwner = plot.isOwner(player.getUniqueId());
-        Boolean isTrust =  plot.isAdded(player.getUniqueId());
-        if(player.isOp()) { return true; }
-
-        if(isOwner){
-            if(HasPermission(player, "cginvisibleitemframe.debugConsole")){
-                Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_isowner.replace("*player_name*", player.getName()));
-            }
-            if(HasPermission(player, "cginvisibleitemframe.debugPlayer")){
-                player.sendMessage(ConfigReader.debug_player_plot_isowner);
-            }
-            return true;
-        }else if(isTrust) {
-            if(HasPermission(player, "cginvisibleitemframe.debugConsole")){
-                Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_istrust.replace("*player_name*", player.getName()));
-            }
-            if(HasPermission(player, "cginvisibleitemframe.debugPlayer")) {
-                player.sendMessage(ConfigReader.debug_check_plot_istrust);
-            }
-            return true;
-        } else {
-            if(HasPermission(player, "cginvisibleitemframe.debugConsole")){
-                Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.debug_check_plot_no.replace("*player_name*", player.getName()));
-            }
-            if(HasPermission(player, "cginvisibleitemframe.debugPlayer")) {
-                player.sendMessage(ConfigReader.debug_player_plot_no);
-            }
-            return false;
+            case ALLOW -> handleFrame(event, player, frame);
+            case DENY_ROAD -> deny(event, player, ConfigReader.debug_player_plot_inRoad, ConfigReader.debug_check_plot_inRoad);
+            case DENY_PLOT -> deny(event, player, ConfigReader.debug_player_plot_no, ConfigReader.debug_check_plot_no);
+            case DENY_PERMISSION, DENY_WORLD -> deny(event, player, ConfigReader.no_permission, ConfigReader.debug_check_plot_permission);
         }
     }
 
-    public Boolean plot_InPlotWorld(Player player, String world) {
-        PlotAPI api = new PlotAPI();
-        api.registerListener(this);
-
-        PlotPlayer plotplayer = api.wrapPlayer(player.getUniqueId());
-        Location plotLoc = plotplayer.getLocation();
-        PlotArea plotArea = api.getPlotSquared().getPlotAreaManager().getPlotArea(plotLoc);
-        return plotArea.getWorldName().equals(world);
+    private AccessDecider.PlotStatus plotStatus(Player player) {
+        if (plots == null) {
+            return AccessDecider.PlotStatus.OUTSIDE_PLOT_AREA;
+        }
+        AccessDecider.PlotStatus status = plots.status(player);
+        switch (status) {
+            case OWNER -> debug(player, ConfigReader.debug_player_plot_isowner, ConfigReader.debug_check_plot_isowner);
+            case TRUSTED -> debug(player, ConfigReader.debug_player_plot_istrust, ConfigReader.debug_check_plot_istrust);
+            case STRANGER -> debug(player, ConfigReader.debug_player_plot_no, ConfigReader.debug_check_plot_no);
+            default -> {
+            }
+        }
+        return status;
     }
 
-    @EventHandler
-    public void onClose(InventoryCloseEvent event) {
-        if (!Bukkit.getVersion().contains("1.16")) {
-            return;
+    private void deny(PlayerInteractEntityEvent event, Player player, String playerMessage, String consoleMessage) {
+        if (hasPermission(player, PERM_DEBUG_CONSOLE)) {
+            Bukkit.getConsoleSender().sendMessage(consoleMessage.replace("*player_name*", player.getName()));
         }
-        if (!(event.getInventory().getHolder() instanceof DoubleChest)) {
-            return;
-        }
-        DoubleChest b = (DoubleChest)event.getInventory().getHolder();
-        NMS.playChestCloseAnimation(((org.bukkit.block.Chest)b.getLeftSide()).getBlock());
-        NMS.playChestCloseAnimation(((org.bukkit.block.Chest)b.getRightSide()).getBlock());
-    }
-
-    @EventHandler(priority=EventPriority.HIGH)
-    public void onDamage(EntityDamageByEntityEvent event) {
-        if (event.isCancelled()) {
-            return;
-        }
-
-        if(! (event.getEntityType().name().contains("ITEM_FRAME"))) return;
-
-        ItemFrame entity = (ItemFrame)event.getEntity();
-        if (entity.isVisible()) {
-            return;
-        }
+        player.sendMessage(playerMessage);
         event.setCancelled(true);
     }
 
-    public static BlockFace getRelativeChestFace(Block block) {
-        Chest chest = (Chest)block.getBlockData();
-        BlockFace face = ((Chest)block.getBlockData()).getFacing();
-        BlockFace relativeFace = null;
-        if (chest.getType() == Chest.Type.LEFT) {
-            if (face == BlockFace.NORTH) {
-                relativeFace = BlockFace.EAST;
-            } else if (face == BlockFace.SOUTH) {
-                relativeFace = BlockFace.WEST;
-            } else if (face == BlockFace.WEST) {
-                relativeFace = BlockFace.NORTH;
-            } else if (face == BlockFace.EAST) {
-                relativeFace = BlockFace.SOUTH;
+    private void debug(Player player, String playerMessage, String consoleMessage) {
+        if (hasPermission(player, PERM_DEBUG_CONSOLE)) {
+            Bukkit.getConsoleSender().sendMessage(consoleMessage.replace("*player_name*", player.getName()));
+        }
+        if (hasPermission(player, PERM_DEBUG_PLAYER)) {
+            player.sendMessage(playerMessage);
+        }
+    }
+
+    /**
+     * 權限判斷：OP 一律有使用與管理權限。
+     * 除錯訊息權限：OP 只有在設定檔 *_msg_default_op 為 true（或權限有明確設定）時才會收到；
+     * 舊版這兩個選項因為最後一行「OP 一律 true」而沒有作用。
+     */
+    static boolean hasPermission(Player player, String permission) {
+        if (PERM_DEBUG_CONSOLE.equals(permission)) {
+            return debugPermission(player, permission, ConfigReader.debugConsole_msg_default_op);
+        }
+        if (PERM_DEBUG_PLAYER.equals(permission)) {
+            return debugPermission(player, permission, ConfigReader.debugPlayer_msg_default_op);
+        }
+        return player.isOp() || player.hasPermission(permission);
+    }
+
+    private static boolean debugPermission(Player player, String permission, boolean opDefault) {
+        if (player.isOp() && !player.isPermissionSet(permission)) {
+            return opDefault;
+        }
+        return player.hasPermission(permission);
+    }
+
+    private void handleFrame(PlayerInteractEntityEvent event, Player player, ItemFrame frame) {
+        BlockFace attached = frame.getAttachedFace();
+        Block behind = frame.getLocation().getBlock().getRelative(attached);
+        if (!Bukkit.isOwnedByCurrentRegion(behind.getLocation())) return;
+
+        boolean protectionDenied = false;
+        if (behind.getType().isInteractable()) {
+            // 用一個「右鍵方塊」事件問領地／保護插件：這個玩家能不能碰後面的方塊
+            PlayerInteractEvent probe = new PlayerInteractEvent(player, Action.RIGHT_CLICK_BLOCK,
+                    player.getInventory().getItemInMainHand(), behind, attached.getOppositeFace(), EquipmentSlot.HAND);
+            Bukkit.getPluginManager().callEvent(probe);
+            protectionDenied = probe.useInteractedBlock() == Event.Result.DENY;
+        }
+
+        boolean frameHasItem = frame.getItem().getType() != Material.AIR;
+        InventoryHolder container = frame.isVisible() ? null : openableContainer(behind);
+        FrameClickPlanner.Plan plan = FrameClickPlanner.plan(new FrameClickPlanner.Click(
+                protectionDenied,
+                player.isSneaking(),
+                frameHasItem,
+                frame.isVisible(),
+                container != null));
+
+        if (plan.toggleVisibility()) {
+            frame.setVisible(!frame.isVisible());
+        }
+        if (plan.cancelEvent()) {
+            event.setCancelled(true);
+        }
+        if (plan.openContainer() && container != null) {
+            player.openInventory(container.getInventory());
+        }
+    }
+
+    /** 後方方塊是可以打開的容器就回傳它；箱子上方被擋住（原版打不開）時回傳 null。 */
+    private static InventoryHolder openableContainer(Block block) {
+        BlockState state = block.getState(false);
+        if (!(state instanceof InventoryHolder holder)) {
+            return null;
+        }
+        if (state instanceof org.bukkit.block.Chest
+                && block.getBlockData() instanceof org.bukkit.block.data.type.Chest chestData) {
+            if (block.getRelative(BlockFace.UP).getType().isOccluding()) {
+                return null;
             }
-        } else if (chest.getType() == Chest.Type.RIGHT) {
-            if (face == BlockFace.NORTH) {
-                relativeFace = BlockFace.WEST;
-            } else if (face == BlockFace.SOUTH) {
-                relativeFace = BlockFace.EAST;
-            } else if (face == BlockFace.WEST) {
-                relativeFace = BlockFace.SOUTH;
-            } else if (face == BlockFace.EAST) {
-                relativeFace = BlockFace.NORTH;
+            BlockFace other = ChestFaces.otherHalf(chestData.getFacing(), chestData.getType());
+            if (other != null && block.getRelative(other).getRelative(BlockFace.UP).getType().isOccluding()) {
+                return null;
             }
         }
-        return relativeFace;
+        return holder;
+    }
+
+    /** 隱形展示框不會被打（不會把裡面的物品打掉）。 */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onDamage(EntityDamageByEntityEvent event) {
+        if (event.getEntity() instanceof ItemFrame frame && !frame.isVisible()) {
+            event.setCancelled(true);
+        }
     }
 }

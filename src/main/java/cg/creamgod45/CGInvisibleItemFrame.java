@@ -1,242 +1,152 @@
 package cg.creamgod45;
 
-import com.plotsquared.core.PlotSquared;
 import org.bukkit.Bukkit;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.entity.Player;
-import org.bukkit.event.Listener;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.json.JSONObject;
-import org.json.JSONException;
 
-import java.io.*;
-import java.net.URL;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.Map;
-import java.util.Scanner;
 
-public final class CGInvisibleItemFrame extends JavaPlugin implements CommandExecutor {
+/**
+ * 隱形物品展示框（Folia 26.3 版）。
+ *
+ * <p>Folia 重點：不使用 BukkitScheduler（Folia 上會直接丟例外）；
+ * 延遲訊息用 GlobalRegionScheduler，網路更新檢查用 AsyncScheduler，
+ * 展示框互動都在事件所在的區域執行緒上處理。</p>
+ */
+public final class CGInvisibleItemFrame extends JavaPlugin {
     public static JavaPlugin instance;
     public static CGInvisibleItemFrame THIS;
-    public static Boolean plotsquared = false;
+    public static volatile boolean plotsquared = false;
     public static FileConfiguration fileconfig;
-    public static ConsoleCommandSender console = Bukkit.getServer().getConsoleSender();
+
+    private Metrics metrics;
 
     public static CGInvisibleItemFrame getInstance() {
         return THIS;
     }
 
-    public void updatecheck() {
-        try {
-            String json = "";
-            URL url = new URL("https://www.creamgod45.lionfree.net/CGInvisibleItemFrame_version.txt");
-            Scanner s = new Scanner(url.openStream(), "UTF-8");
-            int k = 0;
-            while (s.hasNext()) {
-                if (k == 0) {
-                    json = json + s.next();
-                } else {
-                    json = json + " " + s.next();
-                }
-                k++;
-            }
+    private static ConsoleCommandSender console() {
+        return Bukkit.getConsoleSender();
+    }
 
-            JSONObject jsonObject = new JSONObject(json);
-            console.sendMessage(NMS.format("&b==============[" + ConfigReader.updatachecker_title + "]&b================"));
-            if (!ConfigReader.version.equals(jsonObject.get("version").toString())) {
-                console.sendMessage(NMS.format("&f⇒ " + ConfigReader.updatachecker_nowversion + " : " + ConfigReader.version));
-                console.sendMessage(NMS.format("&f⇒ " + ConfigReader.updatachecker_newversion + " : " + jsonObject.get("version").toString()));
-
-                if (ConfigReader.using_custom_message) {
-                    Map<String, Object> custom = jsonObject.getJSONObject("update-suggestion").getJSONObject("custom").toMap();
-                    for (Map.Entry<String, Object> ver : custom.entrySet()) {
-                        int newversion = Integer.parseInt(ver.getKey());
-                        int nowversion = Integer.parseInt(ConfigReader.version);
-                        if (newversion >= nowversion) {
-                            String s1 = ver.getValue().toString();
-                            if (s1.length() >= 30) {
-                                String s1a = s1.substring(0, (s1.length() / 2));
-                                String s1b = s1.substring((s1.length() / 2));
-                                console.sendMessage(NMS.format("&f⇒ &e" + ConfigReader.updatachecker_update_suggestion + " : " + s1a));
-                                console.sendMessage(NMS.format("&e" + s1b));
-                            } else {
-                                console.sendMessage(NMS.format("&f⇒ &e" + ConfigReader.updatachecker_update_suggestion + " : " + ver.getValue().toString()));
-                            }
-                        }
-                    }
-                } else {
-                    Map<String, Object> custom = jsonObject.getJSONObject("update-suggestion").getJSONObject("default").toMap();
-                    for (Map.Entry<String, Object> ver : custom.entrySet()) {
-                        int newversion = Integer.parseInt(ver.getKey());
-                        int nowversion = Integer.parseInt(ConfigReader.version);
-                        if (newversion >= nowversion) {
-                            String s1 = ver.getValue().toString();
-                            if (s1.length() >= 50) {
-                                String s1a = s1.substring(0, (s1.length() / 2));
-                                String s1b = s1.substring((s1.length() / 2));
-                                console.sendMessage(NMS.format("&f⇒ &e" + ConfigReader.updatachecker_update_suggestion + " : " + s1a));
-                                console.sendMessage(NMS.format("&e" + s1b));
-                            } else {
-                                console.sendMessage(NMS.format("&f⇒ &e" + ConfigReader.updatachecker_update_suggestion + " : " + ver.getValue().toString()));
-                            }
-                        }
-                    }
-                }
-
-                console.sendMessage(NMS.format("&b============[" + ConfigReader.updatachecker_endtitle + "]&b=============="));
-            } else {
-                console.sendMessage(NMS.format("&f⇒ " + ConfigReader.updatachecker_done));
-                console.sendMessage(NMS.format("&b============[" + ConfigReader.updatachecker_endtitle + "]&b=============="));
-            }
-            // read from your scanner
-        } catch (IOException ex) {
-            ex.printStackTrace();
-        } catch (JSONException err) {
-            System.out.println("Exception : " + err.toString());
+    @Override
+    public void onLoad() {
+        instance = this;
+        THIS = this;
+        // version.txt 用 "132" 這種數字版本，跟 plugin.yml 的 1.3.2 對應
+        int code = UpdateNotes.versionCode(getPluginMeta().getVersion());
+        if (code > 0) {
+            ConfigReader.version = String.valueOf(code);
         }
+        fileconfig = getConfig();
+        if (!Files.exists(configPath())) {
+            console().sendMessage(ConfigReader.on_load);
+            saveDefaultConfig();
+            reloadConfig();
+            fileconfig = getConfig();
+        }
+        ConfigReader.load();
+        updateConfig();
     }
 
     @Override
     public void onEnable() {
         instance = this;
-        CGInvisibleItemFrame.THIS = this;
+        THIS = this;
 
-        updatecheck();
-        fileconfig = this.getConfig();
+        if (getServer().getPluginManager().getPlugin("InvisibleItemFrame") != null) {
+            console().sendMessage(ConfigReader.on_dectect_conflict);
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        fileconfig = getConfig();
         ConfigReader.load();
 
-        this.getServer().getPluginManager().registerEvents((Listener) new ItemFrameListener(), (Plugin) this);
-        console.sendMessage(ConfigReader.on_enable);
-
-        console.sendMessage(ConfigReader.on_dectect_plotsquared);
-        if (Bukkit.getPluginManager().getPlugin("PlotSquared") != null) {
+        console().sendMessage(ConfigReader.on_dectect_plotsquared);
+        PlotLookup plots = null;
+        if (getServer().getPluginManager().isPluginEnabled("PlotSquared")) {
+            plots = new PlotSquaredHook();
             plotsquared = true;
-            Bukkit.getScheduler().runTaskLater(this, () -> console.sendMessage(ConfigReader.on_dectect_plotsquared_done), 20);
-            Bukkit.getScheduler().runTaskLater(this, () -> console.sendMessage(NMS.format(ConfigReader.Prefix + "&2PlotSquared Version&r&2:[" + PlotSquared.get().getVersion().versionString() + "]")), 20);
+            PlotLookup hook = plots;
+            Bukkit.getGlobalRegionScheduler().runDelayed(this, task -> {
+                console().sendMessage(ConfigReader.on_dectect_plotsquared_done);
+                console().sendMessage(Colors.translate(ConfigReader.Prefix + "&2PlotSquared Version&r&2:[" + hook.version() + "]"));
+            }, 20L);
         } else {
-            console.sendMessage(ConfigReader.on_dectect_plotsquared_noinstall);
-        }
-        if (Bukkit.getPluginManager().getPlugin("InvisibleItemFrame") != null) {
-            console.sendMessage(ConfigReader.on_dectect_conflict);
-            this.getPluginLoader().disablePlugin(this);
+            plotsquared = false;
+            console().sendMessage(ConfigReader.on_dectect_plotsquared_noinstall);
         }
 
-        new Metrics(CGInvisibleItemFrame.getInstance(), 12701);
-    }
+        getServer().getPluginManager().registerEvents(
+                new ItemFrameListener(ConfigReader.accessSettings(plotsquared), plots), this);
+        console().sendMessage(ConfigReader.on_enable);
 
-    @Override
-    public void onLoad() {
-        File config = new File("plugins/CGInvisibleItemFrame/config.yml");
-        fileconfig = this.getConfig();
-
-        if (!(config.exists())) {
-            Bukkit.getServer().getConsoleSender().sendMessage(ConfigReader.on_load);
-            getConfig().options().copyDefaults(true);
-            saveDefaultConfig();
-        } else ConfigReader.load();
-
-        update_config();
-    }
-
-
-    public void copy(File sourceLocation, File targetLocation) throws IOException {
-        if (sourceLocation.isDirectory()) {
-            copyDirectory(sourceLocation, targetLocation);
-        } else {
-            copyFile(sourceLocation, targetLocation);
-        }
-    }
-
-    private void copyDirectory(File source, File target) throws IOException {
-        if (!target.exists()) {
-            target.mkdir();
-        }
-
-        for (String f : source.list()) {
-            copy(new File(source, f), new File(target, f));
-        }
-    }
-
-    private void copyFile(File source, File target) throws IOException {
-        try (InputStream in = new FileInputStream(source); OutputStream out = new FileOutputStream(target)) {
-            byte[] buf = new byte[1024];
-            int length;
-            while ((length = in.read(buf)) > 0) {
-                out.write(buf, 0, length);
-            }
-        }
-    }
-
-    public void update_config() {
-        console.sendMessage("");
-        console.sendMessage("");
-        console.sendMessage("");
-        SimpleDateFormat date = new SimpleDateFormat("yyyy.MM.dd.HH.mm.ss");
-        String timeStamp = date.format(new Date());
-
-        File oldconfig = new File("plugins/CGInvisibleItemFrame/config.yml");
-        File backup = new File("plugins/CGInvisibleItemFrame/backups/");
-        File newconfig = new File("plugins/CGInvisibleItemFrame/backups/config_bak_" + timeStamp + ".yml");
-        File lock = new File("plugins/CGInvisibleItemFrame/config.lock");
-        try {
-            if (backup.mkdirs() || backup.exists()) {
-                if (ConfigReader.update_config) {
-                    copy(oldconfig, newconfig);
-                    console.sendMessage(ConfigReader.file_configbak_copyed + "config_bak_" + timeStamp + ".yml");
-                    if (oldconfig.delete()) {
-                        console.sendMessage(ConfigReader.file_config_deleted);
-                        getConfig().options().copyDefaults(true);
-                        saveDefaultConfig();
-                        console.sendMessage(ConfigReader.on_load);
-                    }
-                    if (!lock.exists() && lock.createNewFile()) {
-                        console.sendMessage(ConfigReader.file_config_lock);
-
-                    }
-                    return;
-                } else if (lock.exists()) {
-                    console.sendMessage(ConfigReader.file_config_locked);
-                } else {
-                    copy(oldconfig, newconfig);
-                    console.sendMessage(ConfigReader.file_configbak_copyed + "config_bak_" + timeStamp + ".yml");
-                    if (oldconfig.delete()) {
-                        console.sendMessage(ConfigReader.file_config_deleted);
-                        getConfig().options().copyDefaults(true);
-                        saveDefaultConfig();
-                        console.sendMessage(ConfigReader.on_load);
-                    }
-                    if (lock.createNewFile()) {
-                        console.sendMessage(ConfigReader.file_config_lock);
-
-                    }
-                    return;
-                }
-            }
-        } catch (IOException e) {
-            console.sendMessage(ConfigReader.file_io_error);
-            e.printStackTrace();
-        }
-    }
-
-    public Boolean HasPermission(Player player, String Permission) {
-        if (Permission == null) {
-            Permission = "";
-        }
-        if (player.isOp()) return true;
-        else return player.hasPermission(Permission);
+        metrics = new Metrics(this, 12701);
+        UpdateChecker.checkAsync(this);
     }
 
     @Override
     public void onDisable() {
-        this.getServer().getConsoleSender().sendMessage(ConfigReader.on_disable);
+        if (metrics != null) {
+            metrics.shutdown();
+            metrics = null;
+        }
+        Bukkit.getGlobalRegionScheduler().cancelTasks(this);
+        Bukkit.getAsyncScheduler().cancelTasks(this);
+        console().sendMessage(ConfigReader.on_disable);
         if (!ConfigReader.using_custom_message) {
-            this.getServer().getConsoleSender().sendMessage(NMS.format(ConfigReader.Prefix + "&b&l謝謝你使用我的插件 :)"));
+            console().sendMessage(Colors.translate(ConfigReader.Prefix + "&b&l謝謝你使用我的插件 :)"));
         } else {
-            this.getServer().getConsoleSender().sendMessage(NMS.format(ConfigReader.Prefix + "&b&lThank you for using my plugin :)"));
+            console().sendMessage(Colors.translate(ConfigReader.Prefix + "&b&lThank you for using my plugin :)"));
+        }
+    }
+
+    private Path configPath() {
+        return getDataFolder().toPath().resolve("config.yml");
+    }
+
+    /**
+     * 設定檔升級（行為與舊版相同）：
+     * update_config 為 true，或還沒有 config.lock 時，先把 config.yml 備份到 backups/，再換成新版預設檔並建立 config.lock；
+     * 否則（已鎖定）不動設定檔。
+     */
+    public void updateConfig() {
+        Path dir = getDataFolder().toPath();
+        Path config = configPath();
+        Path backups = dir.resolve("backups");
+        Path lock = dir.resolve("config.lock");
+        try {
+            Files.createDirectories(backups);
+            if (!ConfigReader.update_config && Files.exists(lock)) {
+                console().sendMessage(ConfigReader.file_config_locked);
+                return;
+            }
+            String timeStamp = new SimpleDateFormat("yyyy.MM.dd.HH.mm.ss").format(new Date());
+            String backupName = "config_bak_" + timeStamp + ".yml";
+            if (Files.exists(config)) {
+                Files.copy(config, backups.resolve(backupName));
+                console().sendMessage(ConfigReader.file_configbak_copyed + backupName);
+                Files.delete(config);
+                console().sendMessage(ConfigReader.file_config_deleted);
+            }
+            saveDefaultConfig();
+            reloadConfig();
+            fileconfig = getConfig();
+            ConfigReader.load();
+            console().sendMessage(ConfigReader.on_load);
+            if (Files.notExists(lock)) {
+                Files.createFile(lock);
+                console().sendMessage(ConfigReader.file_config_lock);
+            }
+        } catch (IOException e) {
+            console().sendMessage(ConfigReader.file_io_error);
+            getLogger().warning("config.yml 更新失敗: " + e);
         }
     }
 }

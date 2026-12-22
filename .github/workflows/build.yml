@@ -1,0 +1,112 @@
+name: 編譯、測試、打包
+
+# 每次推送都會編譯並跑單元測試。
+# 推送到 main/master 以外的分支、或手動執行時，會再建立一個預先發行版（pre-release）並附上插件 jar：
+#   - 預設是「草稿」：只有對這個 repo 有寫入權限的人看得到，不會公開。
+#   - 手動執行時勾選「publish」才會直接公開。
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '直接公開這個預先發行版（不勾選＝草稿，只有你看得到）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: 編譯、測試、打包
+        run: |
+          set -o pipefail
+          mvn -B -ntp verify 2>&1 | tee "$RUNNER_TEMP/build.log"
+          {
+            echo '### 測試結果'
+            echo '```'
+            grep -E 'Tests run:.*Fail' "$RUNNER_TEMP/build.log" | tail -1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 版本號
+        id: version
+        run: echo "version=$(mvn -B -ntp -q -DforceStdout help:evaluate -Dexpression=project.version)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CGInvisibleItemFrame-jar
+          path: target/CGInvisibleItemFrame-*.jar
+          if-no-files-found: error
+
+      - name: 失敗摘要
+        if: failure()
+        run: |
+          {
+            grep -hE '^\[ERROR\]|Tests run:.*Fail|FAIL|expected' "$RUNNER_TEMP/build.log" 2>/dev/null | head -60 || true
+          } > "$RUNNER_TEMP/failure.txt"
+          { echo '### 失敗摘要'; echo '```'; cat "$RUNNER_TEMP/failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          msg=$(sed -e 's/%/%25/g' -e 's/\r//g' "$RUNNER_TEMP/failure.txt" | awk '{printf "%s%%0A", $0}')
+          echo "::error title=編譯或測試失敗::${msg}"
+
+  release:
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CGInvisibleItemFrame-jar
+          path: dist
+
+      - name: 建立預先發行版
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PUBLISH: ${{ github.event.inputs.publish == 'true' }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          tag="v${VERSION}-${short}"
+          jar="dist/CGInvisibleItemFrame-${VERSION}-${short}.jar"
+          mv "dist/CGInvisibleItemFrame-${VERSION}.jar" "$jar"
+          notes="測試版：${BRANCH} 分支的 ${short}。只在測試伺服器使用。
+          需要 Folia（或 Paper）26.3 與 Java 25。"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$jar" --clobber
+          else
+            flags=(--prerelease --target "$GITHUB_SHA" --title "CGInvisibleItemFrame ${VERSION} (${short})" --notes "$notes")
+            if [ "$PUBLISH" != "true" ]; then
+              flags+=(--draft)
+            fi
+            gh release create "$tag" "$jar" "${flags[@]}"
+          fi
+          {
+            echo "### 預先發行版 ${tag}"
+            if [ "$PUBLISH" = "true" ]; then echo '已公開。'; else echo '草稿：只有對這個 repo 有寫入權限的人看得到。'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
