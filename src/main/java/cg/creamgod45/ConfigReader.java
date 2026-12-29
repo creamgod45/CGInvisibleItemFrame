@@ -1,22 +1,22 @@
 package cg.creamgod45;
 
-import org.bukkit.ChatColor;
 import org.bukkit.configuration.file.FileConfiguration;
 
+import java.util.HashSet;
 import java.util.List;
 
 public class ConfigReader {
     // Config
-    public static String version = "132";
-    public static Boolean update_config = false;
+    public static String version = "200";
+    public static boolean update_config = false;
     public static String Prefix = "&5&l物品展示架輔助》 &r";
-    public static Boolean using_custom_message = false;
-    public static Boolean debugConsole_msg_default_op = false;
-    public static Boolean debugPlayer_msg_default_op = false;
-    public static List<String> PlotSquared_Worlds;
-    public static Boolean fast_deny_player_use= false;
-    public static List<String> fast_deny_player_use_worlds;
-    public static List<String> disable_worlds;
+    public static boolean using_custom_message = false;
+    public static boolean debugConsole_msg_default_op = false;
+    public static boolean debugPlayer_msg_default_op = false;
+    public static List<String> PlotSquared_Worlds = List.of();
+    public static boolean fast_deny_player_use = false;
+    public static List<String> fast_deny_player_use_worlds = List.of();
+    public static List<String> disable_worlds = List.of();
     // Messages
     public static String on_load                          = format(Prefix + "&2已複製 config.yml 至插件資料夾。");
     public static String on_enable                        = format(Prefix + "&2CGInvisibleItemFrame 啟動成功");
@@ -49,17 +49,18 @@ public class ConfigReader {
     public static String updatachecker_done               = format(Prefix + "&a你已經是最新版本");
 
 
-    public static String getstr(String path, Boolean placeholder){
+    public static String getstr(String path, boolean placeholder){
         FileConfiguration _instance = CGInvisibleItemFrame.fileconfig;
-        if(placeholder) return format(_instance.getString(path));
-        if(_instance.getString(path) == "" || _instance.getString(path) == null) {
+        String value = _instance.getString(path);
+        if(placeholder && value != null) return format(value);
+        if(value == null || value.isEmpty()) {
             if(getdefault(path).equals(path)){
                 return path;
             }else{
                 return format(getdefault(path));
             }
         }
-        return format(_instance.getString(path));
+        return format(value);
     }
 
     public static String getdefault(String path){
@@ -136,10 +137,10 @@ public class ConfigReader {
         using_custom_message = _instance.getBoolean("Setting.using_custom_message");
         debugConsole_msg_default_op = _instance.getBoolean("Setting.debugConsole_msg_default_op");
         debugPlayer_msg_default_op = _instance.getBoolean("Setting.debugPlayer_msg_default_op");
-        PlotSquared_Worlds = _instance.getStringList("Setting.PlotSquared_Worlds");
+        PlotSquared_Worlds = List.copyOf(_instance.getStringList("Setting.PlotSquared_Worlds"));
         fast_deny_player_use = _instance.getBoolean("Setting.fast_deny_player_use");
-        fast_deny_player_use_worlds = _instance.getStringList("Setting.fast_deny_player_use_worlds");
-        disable_worlds = _instance.getStringList("Setting.disable_worlds");
+        fast_deny_player_use_worlds = List.copyOf(_instance.getStringList("Setting.fast_deny_player_use_worlds"));
+        disable_worlds = List.copyOf(_instance.getStringList("Setting.disable_worlds"));
 
         if(using_custom_message){
             on_load                          = Prefix + getstr("Messages.on_load", false);
@@ -175,8 +176,18 @@ public class ConfigReader {
 
     }
 
+    /** 給監聽器用的存取設定（不可變，可在任何區域執行緒讀取）。 */
+    public static AccessDecider.Settings accessSettings(boolean plotSquaredActive) {
+        return new AccessDecider.Settings(
+                new HashSet<>(disable_worlds),
+                plotSquaredActive,
+                new HashSet<>(PlotSquared_Worlds),
+                fast_deny_player_use,
+                new HashSet<>(fast_deny_player_use_worlds));
+    }
+
     // by haer0248 URL:https://github.com/haer0248/ServerCore/blob/main/src/me/haer0248/ServerCore/Main.java:297~299
     public static String format(String format){
-        return ChatColor.translateAlternateColorCodes('&', format);
+        return Colors.translate(format);
     }
 }
